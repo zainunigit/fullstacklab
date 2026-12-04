@@ -16,6 +16,7 @@ import { TransformInterceptor } from './common/interceptors/transform.intercepto
 import { LoggerMiddleware } from './common/middleware/logger.middleware';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { AppValidationPipe } from './common/pipes/app-validation.pipe';
+import { DatabaseModule } from './database/database.module';
 
 /**
  * REQUEST LIFECYCLE (in the order Nest runs it)
@@ -33,7 +34,7 @@ import { AppValidationPipe } from './common/pipes/app-validation.pipe';
  *  Response to client
  */
 @Module({
-  imports: [ProductsModule, ReviewsModule, UsersModule, AuthModule, CartModule, OrdersModule],
+  imports: [DatabaseModule,ProductsModule, ReviewsModule, UsersModule, AuthModule, CartModule, OrdersModule],
   providers: [
     // Guards run in the order they are registered here.
     { provide: APP_GUARD, useClass: RateLimitGuard },

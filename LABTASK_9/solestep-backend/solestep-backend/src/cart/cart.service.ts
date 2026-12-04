@@ -1,5 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { flowLog } from '../common/utils/flow-logger';
+import { CartItemEntity } from '../database/entities/cart-item.entity';
 import { ProductsService } from '../products/products.service';
 import { AddToCartDto } from './dto/add-to-cart.dto';
 import { UpdateCartItemDto } from './dto/update-cart-item.dto';
@@ -16,68 +19,82 @@ export interface CartItem {
 
 @Injectable()
 export class CartService {
-  // one cart per user: userId -> items
-  private carts = new Map<number, CartItem[]>();
-  private idCounter = 1;
   private readonly shipping = 10;
 
-  constructor(private readonly productsService: ProductsService) {}
+  constructor(
+    @InjectRepository(CartItemEntity)
+    private readonly cartRepo: Repository<CartItemEntity>,
+    private readonly productsService: ProductsService,
+  ) {}
 
-  getCart(userId: number) {
+  async getCart(userId: number): Promise<CartItem[]> {
     flowLog('6 SERVICE', `CartService.getCart(user #${userId})`);
-    return this.itemsOf(userId);
+    const rows = await this.cartRepo.find({
+      where: { userId },
+      relations: { product: true },
+      order: { id: 'ASC' },
+    });
+    return rows.map((row) => this.toCartItem(row));
   }
 
-  addToCart(userId: number, data: AddToCartDto) {
+  async addToCart(userId: number, data: AddToCartDto): Promise<CartItem> {
     flowLog('6 SERVICE', `CartService.addToCart(user #${userId}, product ${data.productId})`);
-    const product = this.productsService.getProductById(data.productId); // 404 if it does not exist
+    const product = await this.productsService.getProductById(data.productId); // 404 if it does not exist
     const quantity = data.quantity ?? 1;
     const size = data.size ?? null;
-    const items = this.itemsOf(userId);
 
     // same product + same size -> increase the quantity instead of adding a duplicate row
-    const existing = items.find((item) => item.productId === product.id && item.size === size);
-    if (existing) {
+    const existing = await this.cartRepo.findOne({
+      where: {
+        userId,
+        productId: product.id,
+        size: size === null ? undefined : size,
+      },
+      relations: { product: true },
+    });
+
+    if (existing && existing.size === size) {
       existing.quantity += quantity;
-      return existing;
+      const saved = await this.cartRepo.save(existing);
+      saved.product = product;
+      return this.toCartItem(saved);
     }
 
-    const item: CartItem = {
-      id: this.idCounter++,
+    const entity = this.cartRepo.create({
+      userId,
       productId: product.id,
-      name: product.name,
-      category: product.category,
-      price: product.price,
       quantity,
       size,
-    };
-    items.push(item);
-    return item;
+    });
+    const saved = await this.cartRepo.save(entity);
+    saved.product = product;
+    return this.toCartItem(saved);
   }
 
-  updateItem(userId: number, id: number, data: UpdateCartItemDto) {
+  async updateItem(userId: number, id: number, data: UpdateCartItemDto): Promise<CartItem> {
     flowLog('6 SERVICE', `CartService.updateItem(user #${userId}, item ${id})`);
-    const item = this.findItem(userId, id);
+    const item = await this.findItemEntity(userId, id);
     if (data.quantity !== undefined) item.quantity = data.quantity;
     if (data.size !== undefined) item.size = data.size;
-    return item;
+    const saved = await this.cartRepo.save(item);
+    return this.toCartItem(saved);
   }
 
-  removeItem(userId: number, id: number) {
+  async removeItem(userId: number, id: number) {
     flowLog('6 SERVICE', `CartService.removeItem(user #${userId}, item ${id})`);
-    this.findItem(userId, id);
-    this.carts.set(userId, this.itemsOf(userId).filter((item) => item.id !== id));
+    const item = await this.findItemEntity(userId, id);
+    await this.cartRepo.remove(item);
     return { message: 'Cart item removed successfully' };
   }
 
-  clearCart(userId: number) {
+  async clearCart(userId: number) {
     flowLog('6 SERVICE', `CartService.clearCart(user #${userId})`);
-    this.carts.set(userId, []);
+    await this.cartRepo.delete({ userId });
     return { message: 'Cart emptied successfully' };
   }
 
-  getSummary(userId: number) {
-    const items = this.itemsOf(userId);
+  async getSummary(userId: number) {
+    const items = await this.getCart(userId);
     const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
     const shipping = items.length ? this.shipping : 0;
     return {
@@ -88,15 +105,25 @@ export class CartService {
     };
   }
 
-  private itemsOf(userId: number): CartItem[] {
-    if (!this.carts.has(userId)) this.carts.set(userId, []);
-    return this.carts.get(userId);
-  }
-
   // looks only inside this user's cart, so one user can never touch another user's items
-  private findItem(userId: number, id: number): CartItem {
-    const item = this.itemsOf(userId).find((entry) => entry.id === id);
+  private async findItemEntity(userId: number, id: number): Promise<CartItemEntity> {
+    const item = await this.cartRepo.findOne({
+      where: { id, userId },
+      relations: { product: true },
+    });
     if (!item) throw new NotFoundException('Cart item not found');
     return item;
+  }
+
+  private toCartItem(row: CartItemEntity): CartItem {
+    return {
+      id: row.id,
+      productId: row.productId,
+      name: row.product.name,
+      category: row.product.category,
+      price: Number(row.product.price),
+      quantity: row.quantity,
+      size: row.size ?? null,
+    };
   }
 }

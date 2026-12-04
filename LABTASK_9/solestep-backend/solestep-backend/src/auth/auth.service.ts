@@ -26,7 +26,7 @@ export class AuthService {
 
   async login(dto: LoginDto) {
     flowLog('6 SERVICE', `AuthService.login(${dto.email})`);
-    const user = this.usersService.findByEmail(dto.email);
+    const user = await this.usersService.findByEmail(dto.email);
     if (!user || !verifyPassword(dto.password, user.passwordHash)) {
       throw new UnauthorizedException('Invalid email or password');
     }
@@ -53,15 +53,15 @@ export class AuthService {
     return { message: 'Logged out successfully' };
   }
 
-  getProfile(userId: number) {
+  async getProfile(userId: number) {
     flowLog('6 SERVICE', `AuthService.getProfile(user #${userId})`);
     return this.usersService.getUserById(userId);
   }
 
-  forgotPassword(dto: ForgotPasswordDto) {
+  async forgotPassword(dto: ForgotPasswordDto) {
     flowLog('6 SERVICE', `AuthService.forgotPassword(${dto.email})`);
     const message = 'If the account exists, a password reset has been started';
-    const user = this.usersService.findByEmail(dto.email);
+    const user = await this.usersService.findByEmail(dto.email);
     if (!user) return { message };
 
     // drop older tokens of this user, then issue a new one
@@ -69,22 +69,27 @@ export class AuthService {
       if (entry.userId === user.id) this.resetTokens.delete(hash);
     }
     const resetToken = randomBytes(24).toString('hex');
-    this.resetTokens.set(this.hash(resetToken), { userId: user.id, expiresAt: Date.now() + RESET_TOKEN_TTL_MS });
+    this.resetTokens.set(this.hash(resetToken), {
+      userId: user.id,
+      expiresAt: Date.now() + RESET_TOKEN_TTL_MS,
+    });
 
     // DEMO ONLY: a real app e-mails the token. Here it is returned so the lab can be tested without a mail server.
-    return process.env.NODE_ENV === 'production' ? { message } : { message, resetToken, expiresInMinutes: 15 };
+    return process.env.NODE_ENV === 'production'
+      ? { message }
+      : { message, resetToken, expiresInMinutes: 15 };
   }
 
-  resetPassword(dto: ResetPasswordDto) {
+  async resetPassword(dto: ResetPasswordDto) {
     flowLog('6 SERVICE', `AuthService.resetPassword(${dto.email})`);
-    const user = this.usersService.findByEmail(dto.email);
+    const user = await this.usersService.findByEmail(dto.email);
     const entry = this.resetTokens.get(this.hash(dto.token));
 
     if (!user || !entry || entry.userId !== user.id || entry.expiresAt < Date.now()) {
       throw new BadRequestException('Invalid or expired reset token');
     }
 
-    this.usersService.setPassword(user.id, dto.newPassword);
+    await this.usersService.setPassword(user.id, dto.newPassword);
     this.resetTokens.delete(this.hash(dto.token)); // single use
     return { message: 'Password has been reset. You can now log in with the new password.' };
   }

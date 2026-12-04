@@ -1,101 +1,93 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import * as bcrypt from 'bcryptjs';
+import { Repository } from 'typeorm';
 import { Role } from '../common/enums/role.enum';
 import { flowLog } from '../common/utils/flow-logger';
-import { hashPassword } from '../common/utils/password.util';
+import { UserEntity } from '../database/entities/user.entity';
 import { RegisterDto } from './dto/register.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 
-export interface UserRecord {
-  id: number;
-  fullName: string;
-  email: string;
-  passwordHash: string;
-  role: Role;
-  createdAt: string;
-}
-
 @Injectable()
 export class UsersService {
-  private users: UserRecord[] = [];
-  private idCounter = 1;
+  constructor(
+    @InjectRepository(UserEntity)
+    private readonly usersRepo: Repository<UserEntity>,
+  ) {}
 
-  constructor() {
-    // Demo admin account so admin-only routes can be tested. Change/remove for real use.
-    this.users.push({
-      id: this.idCounter++,
-      fullName: 'SoleStep Admin',
-      email: 'admin@solestep.com',
-      passwordHash: hashPassword('Admin@123'),
-      role: Role.Admin,
-      createdAt: new Date().toISOString(),
-    });
-  }
-
-  register(dto: RegisterDto) {
+  async register(dto: RegisterDto) {
     flowLog('6 SERVICE', `UsersService.register(${dto.email})`);
-    if (this.findByEmail(dto.email)) {
+    if (await this.findByEmail(dto.email)) {
       throw new ConflictException('An account with this email already exists');
     }
-    const user: UserRecord = {
-      id: this.idCounter++,
+    const user = this.usersRepo.create({
       fullName: dto.fullName,
       email: dto.email,
-      passwordHash: hashPassword(dto.password),
+      passwordHash: await bcrypt.hash(dto.password, 10),
       role: Role.Customer, // public sign-up can never create an admin
-      createdAt: new Date().toISOString(),
-    };
-    this.users.push(user);
-    return this.toPublic(user);
+    });
+    const saved = await this.usersRepo.save(user);
+    return this.toPublic(saved);
   }
 
-  getAllUsers() {
+  async getAllUsers() {
     flowLog('6 SERVICE', 'UsersService.getAllUsers()');
-    return this.users.map((user) => this.toPublic(user));
+    const users = await this.usersRepo.find({ order: { id: 'ASC' } });
+    return users.map((user) => this.toPublic(user));
   }
 
-  getUserById(id: number) {
+  async getUserById(id: number) {
     flowLog('6 SERVICE', `UsersService.getUserById(${id})`);
-    const user = this.findById(id);
+    const user = await this.findById(id);
     if (!user) throw new NotFoundException('User not found');
     return this.toPublic(user);
   }
 
-  updateUser(id: number, dto: UpdateUserDto) {
+  async updateUser(id: number, dto: UpdateUserDto) {
     flowLog('6 SERVICE', `UsersService.updateUser(${id})`);
-    const user = this.findById(id);
+    const user = await this.findById(id);
     if (!user) throw new NotFoundException('User not found');
-    if (dto.email && dto.email !== user.email && this.findByEmail(dto.email)) {
+    if (dto.email && dto.email !== user.email && (await this.findByEmail(dto.email))) {
       throw new ConflictException('An account with this email already exists');
     }
     if (dto.fullName !== undefined) user.fullName = dto.fullName;
     if (dto.email !== undefined) user.email = dto.email;
-    return this.toPublic(user);
+    const saved = await this.usersRepo.save(user);
+    return this.toPublic(saved);
   }
 
-  deleteUser(id: number) {
+  async deleteUser(id: number) {
     flowLog('6 SERVICE', `UsersService.deleteUser(${id})`);
-    if (!this.findById(id)) throw new NotFoundException('User not found');
-    this.users = this.users.filter((user) => user.id !== id);
+    const user = await this.findById(id);
+    if (!user) throw new NotFoundException('User not found');
+    await this.usersRepo.remove(user);
     return { message: 'User deleted successfully' };
   }
 
   // ---- helpers used by AuthService and JwtAuthGuard ----
-  findById(id: number): UserRecord | undefined {
-    return this.users.find((user) => user.id === id);
+  async findById(id: number): Promise<UserEntity | null> {
+    return this.usersRepo.findOneBy({ id });
   }
 
-  findByEmail(email: string): UserRecord | undefined {
+  async findByEmail(email: string): Promise<UserEntity | null> {
     const normalized = String(email ?? '').trim().toLowerCase();
-    return this.users.find((user) => user.email === normalized);
+    return this.usersRepo.findOneBy({ email: normalized });
   }
 
-  setPassword(id: number, newPassword: string) {
-    const user = this.findById(id);
+  async setPassword(id: number, newPassword: string) {
+    const user = await this.findById(id);
     if (!user) throw new NotFoundException('User not found');
-    user.passwordHash = hashPassword(newPassword);
+    user.passwordHash = await bcrypt.hash(newPassword, 10);
+    await this.usersRepo.save(user);
   }
 
-  toPublic(user: UserRecord) {
-    return { id: user.id, fullName: user.fullName, email: user.email, role: user.role, createdAt: user.createdAt };
+  toPublic(user: UserEntity) {
+    return {
+      id: user.id,
+      fullName: user.fullName,
+      email: user.email,
+      role: user.role,
+      createdAt: user.createdAt instanceof Date ? user.createdAt.toISOString() : user.createdAt,
+    };
   }
 }

@@ -7,10 +7,18 @@ import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { AuthUser } from '../interfaces/auth-user.interface';
 import { flowLog } from '../utils/flow-logger';
 
+const getErrorName = (err: unknown): string | undefined => {
+  if (typeof err === 'object' && err !== null && 'name' in err) {
+    const { name } = err as { name?: unknown };
+    return typeof name === 'string' ? name : undefined;
+  }
+  return undefined;
+};
+
 /**
- * STAGE 2b - GUARD (global): authentication.
- * Every route needs a valid "Authorization: Bearer <token>" header unless it is marked @Public().
- * On success the user is attached to `request.user`.
+- STAGE 2b - GUARD (global): authentication.
+- Every route needs a valid "Authorization: Bearer <token>" header unless it is marked @Public().
+- On success the user is attached to `request.user`.
  */
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -42,8 +50,11 @@ export class JwtAuthGuard implements CanActivate {
     try {
       payload = await this.jwtService.verifyAsync(token);
     } catch (error) {
-      flowLog('2 GUARD', `JwtAuthGuard -> REJECTED (${error?.name})`);
-      throw new UnauthorizedException(error?.name === 'TokenExpiredError' ? 'Token has expired' : 'Invalid token');
+      const errorName = getErrorName(error);
+      flowLog('2 GUARD', `JwtAuthGuard -> REJECTED (${errorName})`);
+      throw new UnauthorizedException(
+        errorName === 'TokenExpiredError' ? 'Token has expired' : 'Invalid token',
+      );
     }
 
     if (this.blacklist.isRevoked(payload.jti)) {
@@ -51,7 +62,7 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Token has been revoked, please log in again');
     }
 
-    const user = this.usersService.findById(payload.sub);
+    const user = await this.usersService.findById(payload.sub);
     if (!user) {
       flowLog('2 GUARD', 'JwtAuthGuard -> REJECTED (user no longer exists)');
       throw new UnauthorizedException('User no longer exists');
