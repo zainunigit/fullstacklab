@@ -27,7 +27,7 @@ export class AuthService {
   async login(dto: LoginDto) {
     flowLog('6 SERVICE', `AuthService.login(${dto.email})`);
     const user = await this.usersService.findByEmail(dto.email);
-    if (!user || !verifyPassword(dto.password, user.passwordHash)) {
+    if (!user || !(await verifyPassword(dto.password, user.passwordHash))) {
       throw new UnauthorizedException('Invalid email or password');
     }
 

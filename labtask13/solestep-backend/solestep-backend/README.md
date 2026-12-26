@@ -137,7 +137,7 @@ curl http://localhost:3000/cart -H "Authorization: Bearer $TOKEN"
 
 ## Notes
 
-- Passwords are hashed with scrypt (Node's built-in `crypto`); JWTs are signed with `@nestjs/jwt` (1 hour expiry).
+- Passwords are hashed with bcrypt (`bcryptjs`); JWTs are signed with `@nestjs/jwt` (1 hour expiry).
 - `POST /auth/forgot-password` returns the reset token in the response **only because there is no mail server**
   (disabled when `NODE_ENV=production`). A real app would e-mail it.
 - Everything is in memory: no database, no real payment gateway.
