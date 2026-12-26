@@ -1,0 +1,62 @@
+﻿name: SoleStep Lab Task 13 CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'labtask13/**'
+      - '.github/workflows/labtask13-ci.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'labtask13/**'
+      - '.github/workflows/labtask13-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and Verify SoleStep
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install frontend dependencies
+        working-directory: labtask13
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: labtask13
+        run: npm run build
+
+      - name: Install backend dependencies
+        working-directory: labtask13/solestep-backend/solestep-backend
+        run: npm ci
+
+      - name: Build backend
+        working-directory: labtask13/solestep-backend/solestep-backend
+        run: npm run build
+
+      - name: Build frontend Docker image
+        run: |
+          docker build \
+            --build-arg VITE_API_URL=https://fullstacklab-production-1f35dcc5.up.railway.app \
+            -t solestep-frontend:ci \
+            ./labtask13
+
+      - name: Build backend Docker image
+        run: |
+          docker build \
+            -t solestep-backend:ci \
+            ./labtask13/solestep-backend/solestep-backend
